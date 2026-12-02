@@ -2,6 +2,17 @@
 
 稳定调用名为 `ppt-skill-v3`，runtime 包名为 `ppt_skill_v3`。历史条目记录当时版本事实，当前行为以最新版本、`SKILL.md` 和正式 references 为准。
 
+## 1.3.1 - 2026-12-02 - 生图链路修复：国内直连节点与参考图传输
+
+修复带参考图生成必挂与生成请求间歇断连两类问题；不改业务流程、提示词规范与用户确认点。
+
+升级说明：生图默认 `base_url` 由 `https://eb.grsaiapi.com/` 改为国内直连 `https://grsai.dakka.com.cn/`（走订阅规则 DIRECT，不经机场链路；机场网关存在 ~60s 响应等待超时与 ~270s 总时长上限，长生成请求会被切断）。环境变量 `PPT_IMAGE_API_BASE_URL` 优先级不变，可覆盖。
+
+- 参考图传输改造：`/v1/images/edits`（multipart）在大请求体下会被服务端断连（实测 >600KB 即挂），官方文档在 `/v1/images/generations` 提供 `image` 数组字段。带参考图时统一改为 JSON POST 到 generations 端点，`image` 数组元素为 base64 data URI；packet 证据链中 endpoint 仍记录 edits 值。
+- 参考图自动压缩：PIL 降采样（最长边 ≤1536px、白底合成）后按 quality 85/70/55/40 分级压 JPEG，控制 base64 后 ≤约 500KB/张；无 Pillow 且图片超限时给出明确报错。
+- 响应解析不变：GRSAI 两个端点均返回 `data[].url`（`b64_json` 不被尊重），原有 url 下载逻辑直接兼容。
+- 验收：`python3 -m compileall -q .skill/scripts/runtime/ppt_skill_v3`；带参考图实测 HTTP 200（37-59s），国内直连节点 102s 长生成实测通过。
+
 ## 1.3.0 - 2026-12-02 - 阶段1减负、阶段2保真与规范精简
 
 流程、出图方式和用户确认点不变；改的是阶段1“做得重”、阶段2“做得漏”，以及规范的组织方式。

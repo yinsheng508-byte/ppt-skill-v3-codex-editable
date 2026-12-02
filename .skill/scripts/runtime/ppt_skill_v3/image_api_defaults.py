@@ -7,7 +7,9 @@ from .image_routes import DEFAULT_PPT_IMAGE_SIZE_16_9
 
 IMAGE_API_PROVIDER = "openai_image_api"
 
-DEFAULT_IMAGE_API_BASE_URL = "https://eb.grsaiapi.com/"
+# 国内直连节点：机场链路有 ~60s 响应等待超时（静默>60s 即断连），长生成请求必挂；
+# dakka 走订阅规则 DIRECT 不经机场，实测 102s 生成成功。与 ~/.zshrc 的 PPT_IMAGE_API_BASE_URL 保持一致。
+DEFAULT_IMAGE_API_BASE_URL = "https://grsai.dakka.com.cn/"
 DEFAULT_IMAGE_API_GENERATION_ENDPOINT = "/v1/images/generations"
 DEFAULT_IMAGE_API_EDITS_ENDPOINT = "/v1/images/edits"
 LEGACY_GRSAI_DRAW_COMPLETIONS_ENDPOINT = "/v1/draw/completions"

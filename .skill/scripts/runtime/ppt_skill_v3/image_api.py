@@ -410,6 +410,47 @@ def _post_grsai_draw_completion(
     return _parse_image_api_response(status, headers, raw, elapsed, endpoint, deadline)
 
 
+# GRSAI 兼容层的 /v1/images/edits（multipart）对大请求体会直接断连（Empty reply，
+# 实测 >600KB 左右即失败），官方 OpenAPI 文档（grsai apifox）在 /v1/images/generations
+# 上提供了 image 数组字段（JSON，元素为 URL 或 data URI）。因此带参考图时统一改为
+# JSON POST 到 generations 端点，参考图压到约 500KB base64 以内以保证稳定。
+MAX_REFERENCE_EDGE_PX = 1536
+MAX_REFERENCE_ORIGINAL_BYTES = 380_000
+REFERENCE_JPEG_QUALITIES = (85, 70, 55, 40)
+
+
+def _encode_reference_data_uri(path: Path) -> str:
+    """将本地参考图压成 data URI（JPEG），控制 base64 后体积，避免 GRSAI 断连。"""
+    source = path.read_bytes()
+    try:
+        from PIL import Image
+    except ImportError:
+        if len(source) > MAX_REFERENCE_ORIGINAL_BYTES:
+            raise ValidationError(
+                f"reference image {path.name} is {len(source)} bytes; install Pillow to enable auto-compression"
+            )
+        mime = mimetypes.guess_type(str(path))[0] or "image/png"
+        return f"data:{mime};base64," + base64.b64encode(source).decode("ascii")
+
+    with Image.open(path) as img:
+        rgba = img.convert("RGBA")
+        edge = max(rgba.size)
+        if edge > MAX_REFERENCE_EDGE_PX:
+            scale = MAX_REFERENCE_EDGE_PX / edge
+            rgba = rgba.resize((max(1, round(rgba.width * scale)), max(1, round(rgba.height * scale))))
+        canvas = Image.new("RGB", rgba.size, (255, 255, 255))
+        canvas.paste(rgba, mask=rgba.split()[3])
+        import io
+
+        for quality in REFERENCE_JPEG_QUALITIES:
+            buffer = io.BytesIO()
+            canvas.save(buffer, format="JPEG", quality=quality)
+            encoded = buffer.getvalue()
+            if len(encoded) <= MAX_REFERENCE_ORIGINAL_BYTES:
+                return "data:image/jpeg;base64," + base64.b64encode(encoded).decode("ascii")
+        return "data:image/jpeg;base64," + base64.b64encode(encoded).decode("ascii")
+
+
 def _post_image_edit(
     config: ImageApiConfig,
     prompt: str,
@@ -418,18 +459,26 @@ def _post_image_edit(
     image_input: dict[str, Any],
     deadline: float,
 ) -> ImageApiResponse:
+    # 传输层统一走 /v1/images/generations + JSON image 数组（见 _encode_reference_data_uri 注释），
+    # packet 记录中的 endpoint 仍保留 edits 值用于证据链与校验。
     options = _request_options(config, image_input)
-    fields = {
+    data_uris = [_encode_reference_data_uri(path) for path in image_paths]
+    body = {
         "model": options["model"],
         "prompt": prompt,
-        "n": "1",
+        "n": 1,
         "size": options["size"],
         "quality": options["quality"],
         "output_format": options["output_format"],
-        "response_format": options["response_format"],
+        "image": data_uris,
     }
-    body, content_type = _encode_multipart(fields, image_paths)
-    status, headers, raw, elapsed = _http_request(config, endpoint, content_type, body, deadline)
+    status, headers, raw, elapsed = _http_request(
+        config,
+        DEFAULT_IMAGE_API_GENERATION_ENDPOINT,
+        "application/json",
+        json.dumps(body).encode("utf-8"),
+        deadline,
+    )
     return _parse_image_api_response(status, headers, raw, elapsed, endpoint, deadline)
 
 
