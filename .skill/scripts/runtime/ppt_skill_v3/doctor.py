@@ -167,10 +167,45 @@ def _check_stage1_stage2_consistency(root: Path, issues: list[str], warnings: li
         }:
             warnings.append("stage2_aesthetic_review.json 要求返工，但 project_state 未处于阶段2返工状态")
     elif current_stage == "stage2" and status in {"waiting_user_trial_first5_confirmation", "waiting_user_confirmation"}:
-        warnings.append("阶段2已进入用户确认相关状态，但尚未记录 stage2_aesthetic_review.json")
+        if not _has_page_checks(root):
+            warnings.append("阶段2已进入用户确认相关状态，但还没有任何页面对清单核对记录（record-page-check）")
+
+
+def _has_page_checks(root: Path) -> bool:
+    path = root / "_state" / "阶段2" / "page_status.json"
+    if not path.exists():
+        return False
+    try:
+        pages = read_json(path).get("pages", {})
+    except (OSError, ValueError):
+        return False
+    return any(isinstance(card, dict) and isinstance(card.get("check"), dict) for card in pages.values())
+
+
+def _check_style_spec_entry(root: Path, current_stage: Any, issues: list[str], warnings: list[str]) -> bool:
+    """Two-document layout check. Returns True when the merged layout applies."""
+    spec = root / "阶段1_规划确认" / "风格规范.md"
+    legacy = [root / "阶段1_规划确认" / name for name in ("图片风格.md", "PPT一致性.md", "风格与提示词方案.md")]
+    if not spec.exists() and any(path.exists() for path in legacy):
+        return False
+    if current_stage == "stage0":
+        if spec.exists():
+            issues.append("阶段0不应生成风格规范；阶段1再形成版式和画面风格")
+        return True
+    if spec.exists():
+        if any(path.exists() for path in legacy):
+            warnings.append("阶段1同时存在 风格规范.md 和旧风格文档；当前以 风格规范.md 为准，旧文档只作历史参考")
+        if not (root / "阶段1_规划确认" / "内容规划.md").exists() and current_stage in {"stage1", "stage2"}:
+            issues.append("阶段1缺少内容规划：请执行 sync-stage1-derivatives 从 content.json 生成 阶段1_规划确认/内容规划.md")
+        return True
+    if current_stage in {"stage1", "stage2"}:
+        issues.append("阶段1缺少风格规范：阶段1_规划确认/风格规范.md")
+    return True
 
 
 def _check_image_style_entry(root: Path, current_stage: Any, confirmed: dict[str, Any], issues: list[str], warnings: list[str]) -> None:
+    if _check_style_spec_entry(root, current_stage, issues, warnings):
+        return
     new = root / "阶段1_规划确认" / "图片风格.md"
     legacy = root / "阶段1_规划确认" / "风格与提示词方案.md"
     if current_stage == "stage0":
@@ -188,6 +223,10 @@ def _check_image_style_entry(root: Path, current_stage: Any, confirmed: dict[str
 
 
 def _check_ppt_consistency_entry(root: Path, current_stage: Any, confirmed: dict[str, Any], issues: list[str], warnings: list[str]) -> None:
+    if (root / "阶段1_规划确认" / "风格规范.md").exists() or not any(
+        (root / "阶段1_规划确认" / name).exists() for name in ("图片风格.md", "PPT一致性.md", "风格与提示词方案.md")
+    ):
+        return  # merged layout: checked once by _check_style_spec_entry
     path = root / "阶段1_规划确认" / "PPT一致性.md"
     if current_stage == "stage0":
         if path.exists():

@@ -3,7 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from .state import read_state
-from .ppt_consistency import CONSISTENCY_RELPATH, consistency_template_path
+from .ppt_consistency import consistency_document_path, consistency_template_path
+from .stage1_docs import uses_merged_layout
 
 
 def _write_if_missing(path: Path, content: str) -> None:
@@ -50,10 +51,13 @@ def sync_stage_docs(run_dir: str | Path) -> None:
         root / "阶段0_资料整理" / "资料摘要.md",
         "# 资料摘要\n\n暂无摘要。主控大模型根据资料整理，当前步骤不自动生成正式规划。\n",
     )
-    _write_if_missing(root / "阶段1_规划确认" / "页面规划.md", "# 页面规划\n\n待主控大模型填写 pageType、最终可见中文文字、事实保护点和每页目的。\n")
-    _write_if_missing(root / "阶段1_规划确认" / "每页干净逐字稿.md", "# 每页干净逐字稿\n\n待主控大模型按页整理最终可见文字。本文档用于用户审阅每页内容，必须与 `页面规划.md` 和 `_state/阶段1/content.json` 一致。\n")
+    # New projects get 内容规划.md from create-stage1-draft / sync-stage1-derivatives;
+    # only legacy projects still receive the old placeholder pair here.
+    if not uses_merged_layout(root):
+        _write_if_missing(root / "阶段1_规划确认" / "页面规划.md", "# 页面规划\n\n待主控大模型填写 pageType、最终可见中文文字、事实保护点和每页目的。\n")
+        _write_if_missing(root / "阶段1_规划确认" / "每页干净逐字稿.md", "# 每页干净逐字稿\n\n待主控大模型按页整理最终可见文字。本文档用于用户审阅每页内容，必须与 `页面规划.md` 和 `_state/阶段1/content.json` 一致。\n")
     if state.get("current_stage") != "stage0" or state.get("confirmed", {}).get("stage1_plan"):
-        _write_if_missing(root / CONSISTENCY_RELPATH, consistency_template_path().read_text(encoding="utf-8"))
+        _write_if_missing(consistency_document_path(root), consistency_template_path(root).read_text(encoding="utf-8"))
 
     # 说明类薄索引不再作为用户可见目录结构的一部分；阶段证据以
     # _state 下的 state、manifest、decision 为准。

@@ -177,6 +177,21 @@ def build_parser() -> argparse.ArgumentParser:
     layout_safety_parser = subparsers.add_parser("record-layout-safety-contract", help="Record controller-authored stage1 layout safety contract.")
     layout_safety_parser.add_argument("--run-dir", required=True)
     layout_safety_parser.add_argument("--contract", required=True)
+    page_status_parser = subparsers.add_parser("page-status", help="刷新并查看阶段2每页状态卡总表（待生成/已生成/核对未过/核对通过/用户已确认）。")
+    page_status_parser.add_argument("--run-dir", required=True)
+    page_status_parser.add_argument("--new-round", action="store_true", help="新开一轮重试目录 _state/阶段2/尝试记录/第N轮/ 并打印路径。")
+    check_list_parser = subparsers.add_parser("page-check-list", help="列出某页要核对的文字清单和必须保留的原图。")
+    check_list_parser.add_argument("--run-dir", required=True)
+    check_list_parser.add_argument("--slide", type=int, required=True)
+    record_check_parser = subparsers.add_parser("record-page-check", help="记录某页对清单核对的结果：只写缺了什么、错了什么；不写 --issue 表示核对通过。")
+    record_check_parser.add_argument("--run-dir", required=True)
+    record_check_parser.add_argument("--slide", type=int, required=True)
+    record_check_parser.add_argument("--issue", action="append", default=[])
+    inventory_parser = subparsers.add_parser("source-inventory", help="盘点原课件全部内容（含点击后出现的文字、备注、视频音频）并提取原图、拼编号总览图。")
+    inventory_parser.add_argument("--run-dir", required=True)
+    inventory_parser.add_argument("--source", action="append", default=[], help="原课件 PPTX 或图片（课本扫描等），可重复；不填则盘点阶段0登记的 PPTX。")
+    coverage_parser = subparsers.add_parser("source-coverage", help="只读检查原稿每条内容是否都有去向、A类原图是否都已放进某页。")
+    coverage_parser.add_argument("--run-dir", required=True)
     stage1_draft_parser = subparsers.add_parser("create-stage1-draft", help="Create a stage1 draft template.")
     stage1_draft_parser.add_argument("--run-dir", required=True)
     stage1_draft_parser.add_argument("--slides", type=int, default=1)
@@ -228,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
     image_api_key_status_parser.add_argument("--key-file")
     cover_options_parser = subparsers.add_parser("dispatch-cover-options", help="Create four parallel cover style image generation packets.")
     cover_options_parser.add_argument("--run-dir", required=True)
-    cover_options_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "direct-api", "direct_api", "cangyuan", "cangyuan-api", "cangyuan_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
+    cover_options_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
     promote_cover_parser = subparsers.add_parser("promote-selected-cover-option", help="Promote the approved cover option to a formal stage2 full_slide result.")
     promote_cover_parser.add_argument("--run-dir", required=True)
     promote_cover_parser.add_argument("--force", action="store_true")
@@ -238,16 +253,16 @@ def build_parser() -> argparse.ArgumentParser:
     dispatch_generation_parser = subparsers.add_parser("dispatch-image-generation", help="Create parallel image generation packets for the selected route.")
     dispatch_generation_parser.add_argument("--run-dir", required=True)
     dispatch_generation_parser.add_argument("--stage", choices=["stage2"], required=True)
-    dispatch_generation_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "direct-api", "direct_api", "cangyuan", "cangyuan-api", "cangyuan_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
+    dispatch_generation_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
     trial_parser = subparsers.add_parser("dispatch-stage2-trial-first5", help="Create stage2B trial sample image generation packets.")
     trial_parser.add_argument("--run-dir", required=True)
     trial_parser.add_argument("--sample-count", type=int, default=5, help="试样总共5页，含已选封面，通常新增4张内页；仅用户明确指定时覆盖")
     trial_parser.add_argument("--extra-slide", type=int, action="append", default=[])
     trial_parser.add_argument("--extra-reason", action="append", default=[])
-    trial_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "direct-api", "direct_api", "cangyuan", "cangyuan-api", "cangyuan_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
+    trial_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
     remaining_parser = subparsers.add_parser("dispatch-stage2-remaining", help="Create stage2 remaining full-slide image generation packets after trial approval.")
     remaining_parser.add_argument("--run-dir", required=True)
-    remaining_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "direct-api", "direct_api", "cangyuan", "cangyuan-api", "cangyuan_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
+    remaining_parser.add_argument("--route", choices=["codex-image-gen", "codex_image_gen", "image-gen", "image_gen", "openai-image-api", "openai_image_api", "grsai", "grsai-api", "grsai_api"], default=DEFAULT_IMAGE_GENERATION_ROUTE)
     promote_trial_parser = subparsers.add_parser("promote-stage2-trial-first5", help="Promote approved stage2 trial sample results to formal full_slide results.")
     promote_trial_parser.add_argument("--run-dir", required=True)
     promote_trial_parser.add_argument("--force", action="store_true")
@@ -639,6 +654,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print(render_v1_summary_markdown(summary))
         return 0
+    if args.command == "page-status":
+        from .page_status import attempt_round_dir, page_status_summary, refresh_page_status
+
+        refresh_page_status(args.run_dir)
+        output = page_status_summary(args.run_dir) or {}
+        if args.new_round:
+            output["attempt_dir"] = str(attempt_round_dir(args.run_dir).relative_to(Path(args.run_dir)))
+        print(json.dumps(output, ensure_ascii=False))
+        return 0
+    if args.command == "page-check-list":
+        from .page_status import page_check_list
+
+        print(json.dumps(page_check_list(args.run_dir, args.slide), ensure_ascii=False))
+        return 0
+    if args.command == "record-page-check":
+        from .page_status import record_page_check
+
+        print(json.dumps(record_page_check(args.run_dir, args.slide, args.issue), ensure_ascii=False))
+        return 0
+    if args.command == "source-inventory":
+        from .source_inventory import build_source_inventory, summarize_inventory
+
+        inventory = build_source_inventory(args.run_dir, args.source)
+        print(json.dumps(summarize_inventory(inventory), ensure_ascii=False))
+        return 0
+    if args.command == "source-coverage":
+        from .planning_assets import load_content
+        from .source_inventory import source_coverage_issues
+
+        issues = source_coverage_issues(args.run_dir, load_content(args.run_dir))
+        print(json.dumps({"ok": not issues, "issues": issues}, ensure_ascii=False))
+        return 0 if not issues else 1
     if args.command == "create-stage1-draft":
         path = create_stage1_draft(args.run_dir, args.slides)
         print(json.dumps({"status": "draft_created", "slides_path": str(path)}, ensure_ascii=False))

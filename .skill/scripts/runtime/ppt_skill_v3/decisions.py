@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from .stage1_docs import stage1_confirmation_label, uses_merged_layout
 from .deliverable_naming import (
     LEGACY_STAGE2_IMAGE_PDF_REL,
     existing_stage2_image_pdf_rel,
@@ -60,6 +61,21 @@ def load_decision(run_dir: str | Path, decision_id: str | None = None, decision_
     return validate_controller_decision(read_json(existing_decision_path(run_dir, decision_id)))
 
 
+def _require_no_pending_source_images(run_dir: str | Path) -> None:
+    from .source_inventory import pending_image_ids
+    from .validation import ValidationError
+
+    content_file = Path(run_dir) / "_state/阶段1/content.json"
+    if not content_file.exists():
+        return
+    pending = pending_image_ids(read_json(content_file))
+    if pending:
+        raise ValidationError(
+            "还有待确认的原图分类：" + "、".join(pending)
+            + "。请按用户的确认把 content.json 里的分类改成 A/B/C，同步并重新校验阶段1后再写确认决策"
+        )
+
+
 def execute_decision(run_dir: str | Path, decision: dict[str, Any]) -> dict[str, Any]:
     decision = validate_controller_decision(decision)
     decision_type = decision["decision_type"]
@@ -72,10 +88,11 @@ def execute_decision(run_dir: str | Path, decision: dict[str, Any]) -> dict[str,
         state["status"] = "waiting_user_confirmation"
         state["required_actor"] = "user"
         state["quality"]["stage1"] = "pending_user_review"
-        state["next_required_action"] = "等待用户确认阶段1四份规划材料"
+        state["next_required_action"] = f"等待用户确认{stage1_confirmation_label(run_dir)}"
     elif decision_type == "approve_stage1_start_stage2":
         _require_state_status(state, "waiting_user_confirmation", decision_type)
         _require_stage1_validated(run_dir)
+        _require_no_pending_source_images(run_dir)
         state["confirmed"]["stage1_plan"] = True
         state["current_stage"] = "stage2"
         state["status"] = "ready_for_stage2_cover_options"
@@ -87,7 +104,11 @@ def execute_decision(run_dir: str | Path, decision: dict[str, Any]) -> dict[str,
         state["status"] = "revision_requested"
         state["required_actor"] = "main_controller"
         state["quality"]["stage1"] = "needs_revision"
-        state["next_required_action"] = "主控大模型修订阶段1页面规划、每页干净逐字稿、PPT一致性或图片风格"
+        state["next_required_action"] = (
+            "主控大模型修订阶段1 content.json（同步内容规划）或风格规范"
+            if uses_merged_layout(run_dir)
+            else "主控大模型修订阶段1页面规划、每页干净逐字稿、PPT一致性或图片风格"
+        )
     elif decision_type == "stage2_cover_options_ready_for_user_review":
         _require_cover_options_ready(run_dir)
         state["current_stage"] = "stage2"

@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .stage1_docs import stage1_reading_document
 from .deliverable_naming import (
     SEPARATOR,
     deliverable_topic,
@@ -152,12 +153,11 @@ def _copy_stage1_clean_transcript(
     copied: list[dict[str, Any]],
     skipped: list[dict[str, Any]],
 ) -> None:
-    rel = "阶段1_规划确认/每页干净逐字稿.md"
-    source = root / rel
+    source = stage1_reading_document(root)
     if not source.exists():
         skipped.append({"kind": "stage1_clean_transcript", "reason": "source_missing"})
         return
-    _copy_file(root, source, target_dir / "每页干净逐字稿.md", "stage1_clean_transcript", copied)
+    _copy_file(root, source, target_dir / source.name, "stage1_clean_transcript", copied)
 
 
 def _copy_stage2_images(

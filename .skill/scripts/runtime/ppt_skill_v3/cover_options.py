@@ -108,7 +108,10 @@ def dispatch_cover_option_packets(
     for packet_index, option_id in enumerate(COVER_OPTION_IDS, start=1):
         style_card = validate_cover_option_style_card(style_cards[option_id])
         save_cover_option_style_card(root, option_id, style_card)
-        prompt = compile_current_prompt(root, cover_slide["slide_index"], option_id=option_id)
+        from .reference_images import attach_reference_images, page_reference_images
+
+        references = page_reference_images(root, cover_slide["slide_index"], purpose="cover_option")
+        prompt = compile_current_prompt(root, cover_slide["slide_index"], option_id=option_id, references=references)
         packet_execution_group = {**execution_group, "packet_index": packet_index}
         packet = {
             "schema_version": "2.3",
@@ -132,6 +135,7 @@ def dispatch_cover_option_packets(
             "expected_output_relpath": f"阶段2_图片版PPT/封面风格候选/cover_option_{option_id}.png",
         }
         packet.update(_route_input(generation_route))
+        attach_reference_images(packet, references)
         apply_image_style(root, packet)
         prompt = packet["prompt"]
         packet_path = packet_root / f"cover_option_{option_id}.json"

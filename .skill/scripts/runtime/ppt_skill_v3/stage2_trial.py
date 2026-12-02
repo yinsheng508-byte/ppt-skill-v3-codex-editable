@@ -49,6 +49,7 @@ from .planning_assets import (
 )
 from .prompt_compiler import file_hash
 from .image_prompt_plan import compile_current_prompt
+from .reference_images import attach_reference_images, page_reference_images
 from .layout_safety_contract import (
     layout_safety_contract_hash,
     layout_safety_contract_path,
@@ -467,7 +468,9 @@ def _load_stage2_assets(root: Path) -> dict[str, Any]:
     deck_style = validate_deck_style(load_deck_style(root))
     layout_intent = validate_layout_intent(load_layout_intent(root))
     design_contract = validate_design_contract(load_design_contract(root))
-    layout_safety = require_layout_safety_ready(root)
+    # The layout safety contract may be written in batches during Stage 2;
+    # each dispatch checks only the slides it is about to send.
+    layout_safety = read_json(layout_safety_contract_path(root)) if layout_safety_contract_path(root).exists() else None
     return {
         "plan": plan,
         "content": content,
@@ -507,6 +510,7 @@ def _dispatch_stage2_subset(
     total_packets = len(slide_indices)
     if total_packets < 1:
         raise ValidationError("stage2 packet dispatch requires at least one slide")
+    require_layout_safety_ready(root, list(slide_indices))
     routed_group_id = _routed_group_id(group_id, generation_route)
     execution_group_base = {
         "group_id": routed_group_id,
@@ -526,7 +530,8 @@ def _dispatch_stage2_subset(
             raise ValidationError(f"slide {slide_index} is not in stage1 plan")
         content_slide = assets["content_by_index"][slide_index]
         prompt_brief = assets["brief_by_index"][slide_index]
-        prompt = compile_current_prompt(root, slide_index)
+        references = page_reference_images(root, slide_index)
+        prompt = compile_current_prompt(root, slide_index, references=references)
         execution_group = {**execution_group_base, "packet_index": packet_index}
         packet = {
             "schema_version": "2.0",
@@ -551,6 +556,7 @@ def _dispatch_stage2_subset(
             "expected_output_relpath": expected_output(slide_index),
         }
         packet.update(_route_input(generation_route))
+        attach_reference_images(packet, references)
         if purpose == TRIAL_FIRST5_PURPOSE and trial_selection is not None:
             packet["trial_selection"] = trial_selection(slide_index)
         if purpose == "full_slide":

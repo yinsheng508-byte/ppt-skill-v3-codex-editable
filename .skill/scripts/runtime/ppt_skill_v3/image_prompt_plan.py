@@ -189,17 +189,49 @@ def load_prompt_sources(run_dir: str | Path, slide_index: int, *, option_id: str
     return {'sources': sources, 'basis_hash': digest(sources), 'plan': (option if option_id else brief).get('image_prompt_plan')}
 
 
+_FRACTIONS = ((1 / 6, '六分之一'), (0.25, '四分之一'), (1 / 3, '三分之一'), (0.5, '一半'), (2 / 3, '三分之二'), (0.75, '四分之三'), (1.0, '整幅'))
+
+
+def _fraction_words(value: float) -> str:
+    return min(_FRACTIONS, key=lambda item: abs(item[0] - value))[1]
+
+
 def _box_instruction(region: dict, kind: str) -> str:
+    """Describe a relative box in plain position words any image model can follow.
+
+    Percent coordinates ("左边距7%") are precise but weaker models ignore or
+    misread them, so regions are rendered as 左侧/右侧/顶部 + rough size.
+    """
     box = region.get('relative_box', region.get('box', region.get('bbox', region)))
     if not isinstance(box, dict):
         return ''
-    fields = [('x', '左边距'), ('y', '上边距'), ('w', '宽度'), ('h', '高度')]
-    parts = []
-    for key, label in fields:
-        value = box.get(key, box.get({'w': 'width', 'h': 'height'}.get(key, key)))
+    values = {}
+    for key, alias in (('x', 'x'), ('y', 'y'), ('w', 'width'), ('h', 'height')):
+        value = box.get(key, box.get(alias))
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            parts.append(f'{label}{value * 100:g}%')
-    return f'{kind}相对画布：' + '，'.join(parts) if parts else ''
+            values[key] = float(value)
+    if not {'x', 'y', 'w', 'h'} <= set(values):
+        return ''
+    x, y, w, h = values['x'], values['y'], values['w'], values['h']
+    cx, cy = x + w / 2, y + h / 2
+    horizontal = '左侧' if cx < 0.4 else '右侧' if cx > 0.6 else ''
+    vertical = '顶部' if cy < 0.3 else '底部' if cy > 0.7 else ''
+    if w >= 0.85 and vertical:
+        position = f'{vertical}通栏'
+    elif w >= 0.85 and h >= 0.85:
+        position = '整个画面'
+    elif horizontal or vertical:
+        position = (vertical + horizontal) if vertical and horizontal else (horizontal or vertical)
+        if not vertical and h < 0.85:
+            position += '中部'
+    else:
+        position = '画面中央'
+    size = f'宽约{_fraction_words(w)}、高约{_fraction_words(h)}'
+    if position == '整个画面':
+        size = ''
+    elif position.endswith('通栏'):
+        size = f'高约{_fraction_words(h)}'
+    return f'{kind}放在{position}' + (f'，{size}' if size else '')
 
 
 def layout_components(sources: dict, roles: dict[str, int]) -> list[str]:
@@ -287,17 +319,24 @@ def current_plan(run_dir: str | Path, slide_index: int, *, option_id: str | None
     return plan, context['sources']
 
 
-def compile_current_prompt(run_dir: str | Path, slide_index: int, *, option_id: str | None = None) -> str:
+def compile_current_prompt(run_dir: str | Path, slide_index: int, *, option_id: str | None = None, references: list[dict] | None = None) -> str:
     from .prompt_compiler import render_image_prompt
     plan, sources = current_plan(run_dir, slide_index, option_id=option_id)
-    return render_image_prompt(sources['visible'], plan, sources['page_number_policy'], slide_index, cover=bool(option_id) or sources['page_role'] == 'cover')
+    return render_image_prompt(sources['visible'], plan, sources['page_number_policy'], slide_index, cover=bool(option_id) or sources['page_role'] == 'cover', references=references)
 
 
 def validate_packet_prompt(run_dir: str | Path, packet: dict) -> None:
     if packet.get('prompt_format_version') != PROMPT_FORMAT_VERSION:
         raise ValidationError('旧待发送提示词需按当前规范重新准备并派发')
     option = packet.get('option_id') if packet.get('purpose') == 'cover_option' else None
-    expected = compile_current_prompt(run_dir, packet['slide_index'], option_id=option)
+    references = packet.get('reference_images') or None
+    if references is not None:
+        if not isinstance(references, list) or not all(isinstance(r, dict) and isinstance(r.get('path'), str) and isinstance(r.get('use'), str) for r in references):
+            raise ValidationError('reference_images记录无效，请重新派发')
+        missing = [r['path'] for r in references if not (Path(run_dir) / r['path']).is_file()]
+        if missing:
+            raise ValidationError('参考图文件缺失，请重新派发：' + '、'.join(missing))
+    expected = compile_current_prompt(run_dir, packet['slide_index'], option_id=option, references=references)
     if packet.get('prompt') != expected or packet.get('prompt_hash') != 'sha256:' + hashlib.sha256(expected.encode()).hexdigest():
         raise ValidationError('请求提示词与当前画面计划不一致，请重新派发')
     plan, _ = current_plan(run_dir, packet['slide_index'], option_id=option)

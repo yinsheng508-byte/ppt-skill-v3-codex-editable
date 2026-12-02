@@ -17,6 +17,7 @@ from .image_style import STYLE_RELPATH, ensure_image_style_doc, load_image_style
 from .json_io import read_json
 from .ppt_consistency import CONSISTENCY_RELPATH
 from .time_utils import now_iso
+from .stage1_docs import STYLE_SPEC_RELPATH
 from .validation import ValidationError
 
 PROMPTS_RELPATH = '阶段2_图片版PPT/图片生成提示词.md'
@@ -67,7 +68,8 @@ def apply_image_style(run_dir: str | Path, packet: dict[str, Any]) -> None:
     option_id = packet.get('option_id') if packet.get('purpose') == 'cover_option' else None
     role = load_prompt_sources(run_dir, packet['slide_index'], option_id=option_id)['sources']['page_role']
     snapshot = image_style_snapshot(run_dir, packet['slide_index'], role, normalize_roles=True)
-    packet['image_style_path'] = STYLE_RELPATH
+    from .image_style import style_relpath
+    packet['image_style_path'] = style_relpath(run_dir)
     packet['image_style_snapshot'] = snapshot
     packet['image_style_hash'] = snapshot['hash']
     packet['generation_basis'] = generation_basis(run_dir, packet['slide_index'], version='2', kind='cover_option' if packet.get('purpose') == 'cover_option' else 'full_slide', option_id=packet.get('option_id'))
@@ -219,15 +221,19 @@ def _image_link(root: Path, item: dict[str, Any]) -> str:
 def _render_document(root: Path, entries: list[dict[str, Any]]) -> None:
     visible_entries = [entry for entry in entries if entry.get('results')]
     lines = ['# 图片生成提示词', '', '这里保留已成功生成图片时实际使用的完整提示词与对应图片，按生成过程持续更新。图片成功不代表用户已确认。', '']
-    if (root / CONSISTENCY_RELPATH).exists():
-        lines.extend(['[查看PPT一致性](<../阶段1_规划确认/PPT一致性.md>)', ''])
-    if (root / STYLE_RELPATH).exists():
-        lines.extend(['[查看图片风格](<../阶段1_规划确认/图片风格.md>)', ''])
+    if (root / STYLE_SPEC_RELPATH).exists():
+        lines.extend(['[查看风格规范](<../阶段1_规划确认/风格规范.md>)', ''])
+    else:
+        if (root / CONSISTENCY_RELPATH).exists():
+            lines.extend(['[查看PPT一致性](<../阶段1_规划确认/PPT一致性.md>)', ''])
+        if (root / STYLE_RELPATH).exists():
+            lines.extend(['[查看图片风格](<../阶段1_规划确认/图片风格.md>)', ''])
     formal = {}
     for p in sorted((root / '_state/阶段2/results').glob('slide_*.json')):
         value = read_json(p)
         formal[value['slide_index']] = value
     selected_cover = next((r.get('selected_cover_option') for r in formal.values() if r.get('promoted_from_cover_option')), None)
+    visible_entries = _final_entries_only(visible_entries, formal)
     if formal:
         lines.extend(['## 当前全套页面索引', '', '| 页面 | 当前图片 | 对应生成记录 |', '| --- | --- | --- |'])
         for index, result in sorted(formal.items()):
@@ -260,6 +266,30 @@ def _render_document(root: Path, entries: list[dict[str, Any]]) -> None:
         fence = '`' * max(3, max((len(x) + 1 for x in runs), default=3))
         lines.extend(['### 使用的提示词', '', fence + 'text', entry['prompt'], fence, ''])
     atomic_text(root / PROMPTS_RELPATH, '\n'.join(lines))
+
+
+def _final_entries_only(entries: list[dict[str, Any]], formal: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The user-facing document shows one prompt per page: the version in use.
+
+    Every attempt stays in the backend ledger and prompt_history; superseded
+    successful attempts are simply not repeated here.
+    """
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for entry in entries:
+        key = ('option', entry['option_id']) if entry.get('option_id') else ('slide', entry.get('slide_index'))
+        groups.setdefault(key, []).append(entry)
+    keep: set[str] = set()
+    for key, items in groups.items():
+        chosen = None
+        if key[0] == 'slide' and key[1] in formal:
+            result = formal[key[1]]
+            chosen = next((e for e in reversed(items) if e.get('id') == result.get('generation_request_id')), None)
+            if chosen is None:
+                chosen = next((e for e in reversed(items) if any(r.get('image_sha256') == result.get('image_sha256') for r in e.get('results', []))), None)
+        if chosen is None:
+            chosen = items[-1]
+        keep.add(chosen['id'])
+    return [entry for entry in entries if entry['id'] in keep]
 
 
 def _stage2_visible_link(root: Path, relpath: str) -> str:

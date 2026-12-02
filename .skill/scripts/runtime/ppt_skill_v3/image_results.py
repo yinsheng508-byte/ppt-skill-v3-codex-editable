@@ -292,6 +292,13 @@ def record_image_result(
         result["prompt_document_status"] = "pending_repair"
         atomic_json(result_path, result)
     _write_attempt_record(root, result, purpose, slide_index)
+    if purpose != "cover_option" and not stale:
+        from .page_status import refresh_page_status
+
+        try:
+            refresh_page_status(root)
+        except (OSError, ValueError, ValidationError):
+            pass  # status cards are a derived view; the result itself is recorded
     if stale:
         append_event(root, "old_style_image_recorded_as_history", "runtime", slide_index=slide_index)
         return result

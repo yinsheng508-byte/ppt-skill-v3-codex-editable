@@ -15,6 +15,7 @@ from .prompt_rule_utils import (
     strip_list_marker,
     unique_rules,
 )
+from .stage1_docs import STYLE_SPEC_RELPATH, style_spec_template_path, uses_merged_layout
 from .validation import ValidationError
 
 CONSISTENCY_RELPATH = "阶段1_规划确认/PPT一致性.md"
@@ -54,11 +55,17 @@ ROLE_ALIASES = {
 }
 
 
+def consistency_relpath(run_dir: str | Path) -> str:
+    return STYLE_SPEC_RELPATH if uses_merged_layout(run_dir) else CONSISTENCY_RELPATH
+
+
 def consistency_document_path(run_dir: str | Path) -> Path:
-    return Path(run_dir) / CONSISTENCY_RELPATH
+    return Path(run_dir) / consistency_relpath(run_dir)
 
 
-def consistency_template_path() -> Path:
+def consistency_template_path(run_dir: str | Path | None = None) -> Path:
+    if run_dir is not None and uses_merged_layout(run_dir):
+        return style_spec_template_path()
     return Path(__file__).resolve().parents[3] / "assets/templates/阶段1PPT一致性模板.md"
 
 
@@ -67,19 +74,19 @@ def ensure_ppt_consistency_doc(run_dir: str | Path) -> Path:
     path = consistency_document_path(run_dir)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(consistency_template_path().read_text(encoding="utf-8"), encoding="utf-8")
+        path.write_text(consistency_template_path(run_dir).read_text(encoding="utf-8"), encoding="utf-8")
     return path
 
 
 def load_ppt_consistency(run_dir: str | Path) -> tuple[str, str]:
     path = consistency_document_path(run_dir)
     if not path.exists():
-        raise ValidationError("缺少PPT一致性.md；请主控在阶段1形成标题、模块页、公共元素和例外规则")
+        raise ValidationError(f"缺少{path.name}；请主控在阶段1形成标题、模块页、公共元素和例外规则")
     text = path.read_text(encoding="utf-8").strip()
     if not text:
-        raise ValidationError("PPT一致性.md 为空")
+        raise ValidationError(f"{path.name} 为空")
     if any(marker in text for marker in PLACEHOLDER_MARKERS):
-        raise ValidationError("PPT一致性.md 仍包含占位内容，请主控填写实际一致性规则")
+        raise ValidationError(f"{path.name} 仍包含占位内容，请主控填写实际一致性规则")
     current = re.split(r"(?m)^## 调整记录\s*$", text)[0].strip()
     return current, "sha256:" + hashlib.sha256(current.encode()).hexdigest()
 
@@ -89,9 +96,9 @@ def validate_ppt_consistency_doc(run_dir: str | Path, content: dict[str, Any] | 
     sections = _sections(text, 2)
     missing = [section for section in REQUIRED_SECTIONS if not _clean(sections.get(section, ""))]
     if missing:
-        raise ValidationError("PPT一致性.md 缺少必填章节：" + "、".join(missing))
+        raise ValidationError(f"{consistency_document_path(run_dir).name} 缺少必填章节：" + "、".join(missing))
     if _project_has_section_pages(content) and _module_section_declares_absent(sections["模块页统一"]):
-        raise ValidationError("PPT一致性.md 有模块页但缺少模块页统一规则")
+        raise ValidationError(f"{consistency_document_path(run_dir).name} 有模块页但缺少模块页统一规则")
     return consistency_document_path(run_dir)
 
 
@@ -100,10 +107,10 @@ def ppt_consistency_rules(run_dir: str | Path) -> dict[str, Any]:
     sections = _sections(text, 2)
     missing = [section for section in REQUIRED_SECTIONS if section not in sections]
     if missing:
-        raise ValidationError("PPT一致性.md 缺少必填章节：" + "、".join(missing))
+        raise ValidationError(f"{consistency_document_path(run_dir).name} 缺少必填章节：" + "、".join(missing))
     return {
         "schema_version": "1.0",
-        "document_path": CONSISTENCY_RELPATH,
+        "document_path": consistency_relpath(run_dir),
         "hash": text_hash,
         "sections": {section: _clean(sections.get(section, "")) for section in REQUIRED_SECTIONS},
     }
@@ -122,9 +129,9 @@ def ppt_consistency_snapshot(
     has_section_pages = _project_has_section_pages(content)
     module_declares_absent = _module_section_declares_absent(sections["模块页统一"])
     if role == "section_intro" and module_declares_absent:
-        raise ValidationError(f"第{slide_index}页是模块页，但PPT一致性.md未提供模块页统一规则")
+        raise ValidationError(f"第{slide_index}页是模块页，但{consistency_document_path(run_dir).name}未提供模块页统一规则")
     if has_section_pages and module_declares_absent:
-        raise ValidationError("PPT一致性.md 有模块页但缺少模块页统一规则")
+        raise ValidationError(f"{consistency_document_path(run_dir).name} 有模块页但缺少模块页统一规则")
 
     title_component_rules = _title_component_rules(_lines(sections["标题统一"]), slide_index)
     optional_label_rules = _optional_label_rules(_lines(sections["标题统一"]), slide_index)

@@ -22,6 +22,22 @@ from .planning_assets import (
     slide_prompt_briefs_path,
 )
 from .ppt_consistency import CONSISTENCY_RELPATH, ensure_ppt_consistency_doc, validate_ppt_consistency_doc
+from .source_inventory import (
+    CATEGORY_LABELS,
+    DESTINATION_LABELS,
+    KIND_LABELS,
+    load_inventory,
+    pending_image_ids,
+    require_source_coverage,
+)
+from .stage1_docs import (
+    CONTENT_PLAN_RELPATH,
+    STYLE_SPEC_RELPATH,
+    content_plan_path,
+    remove_placeholder_legacy_docs,
+    stage1_confirmation_label,
+    uses_merged_layout,
+)
 from .state import read_state, write_state
 from .validation import (
     ValidationError,
@@ -71,26 +87,17 @@ def create_stage1_draft(run_dir: str | Path, slide_count: int = 1) -> Path:
     root = Path(run_dir)
     stage_dir = root / "阶段1_规划确认"
     stage_dir.mkdir(parents=True, exist_ok=True)
+    merged = uses_merged_layout(root)
     ensure_image_style_doc(root)
     ensure_ppt_consistency_doc(root)
-    _write_new_doc(stage1_clean_transcript_path(root),
-        "# 每页干净逐字稿\n\n"
-        "本文件用于逐页审阅最终可见文字。页面规划、结构化内容和后续图片提示词必须与本文件逐页一致。\n\n"
-        "---\n\n"
-        "## 第 01 页｜页面标题\n\n"
-        "**页面角色**：待主控大模型填写\n"
-        "**本页目的**：待主控大模型填写\n\n"
-        "### 页面可见文字\n\n"
-        "待主控大模型按标题、要点、表格或流程排版填写。第 01 页封面主标题会作为阶段2/3/4交付文件名前缀。\n",
-        encoding="utf-8",
-    )
-    _write_new_doc(stage_dir / "页面规划.md",
-        "# 页面规划\n\n"
-        "待主控大模型整合阶段0资料后填写。\n\n"
-        "| 页码 | 页面角色 | 页面标题 | 本页目的 | 页面具体文字 | 资料依据 | 视觉意图 | 事实保护点 | 内容调整边界 |\n"
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
-        encoding="utf-8",
-    )
+    if merged:
+        remove_placeholder_legacy_docs(root)
+        _write_new_doc(content_plan_path(root),
+            "# 内容规划\n\n待主控大模型在 `_state/阶段1/content.json` 写好每页内容后执行 sync-stage1-derivatives 自动生成。\n",
+            encoding="utf-8",
+        )
+    if not merged:
+        _write_legacy_draft_docs(root, stage_dir)
     draft = {
         "schema_version": "2.0",
         "status": "draft",
@@ -122,9 +129,34 @@ def create_stage1_draft(run_dir: str | Path, slide_count: int = 1) -> Path:
     if state["current_stage"] == "stage0":
         state["current_stage"] = "stage1"
         state["status"] = "stage1_draft"
-        state["next_required_action"] = "主控填写页面规划、每页干净逐字稿、PPT一致性和图片风格"
+        state["next_required_action"] = (
+            "主控填写 content.json（同步生成内容规划）和风格规范"
+            if merged
+            else "主控填写页面规划、每页干净逐字稿、PPT一致性和图片风格"
+        )
         write_state(root, state)
     return stage1_slides_path(root)
+
+
+def _write_legacy_draft_docs(root: Path, stage_dir: Path) -> None:
+    _write_new_doc(stage1_clean_transcript_path(root),
+        "# 每页干净逐字稿\n\n"
+        "本文件用于逐页审阅最终可见文字。页面规划、结构化内容和后续图片提示词必须与本文件逐页一致。\n\n"
+        "---\n\n"
+        "## 第 01 页｜页面标题\n\n"
+        "**页面角色**：待主控大模型填写\n"
+        "**本页目的**：待主控大模型填写\n\n"
+        "### 页面可见文字\n\n"
+        "待主控大模型按标题、要点、表格或流程排版填写。第 01 页封面主标题会作为阶段2/3/4交付文件名前缀。\n",
+        encoding="utf-8",
+    )
+    _write_new_doc(stage_dir / "页面规划.md",
+        "# 页面规划\n\n"
+        "待主控大模型整合阶段0资料后填写。\n\n"
+        "| 页码 | 页面角色 | 页面标题 | 本页目的 | 页面具体文字 | 资料依据 | 视觉意图 | 事实保护点 | 内容调整边界 |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+        encoding="utf-8",
+    )
 
 
 def load_stage1_slides(run_dir: str | Path) -> dict[str, Any]:
@@ -170,17 +202,21 @@ def sync_stage1_derivatives(run_dir: str | Path) -> dict[str, Any]:
     briefs = validate_slide_prompt_briefs(briefs)
     save_stage1_slides(root, plan)
     save_slide_prompt_briefs(root, briefs)
-    _render_stage1_text_docs(root, plan, content)
+    updated = [
+        str(stage1_slides_path(root).relative_to(root)),
+        str(slide_prompt_briefs_path(root).relative_to(root)),
+    ]
+    if uses_merged_layout(root):
+        render_content_plan(root, content)
+        updated.append(CONTENT_PLAN_RELPATH)
+    else:
+        _render_stage1_text_docs(root, plan, content)
+        updated.extend(["阶段1_规划确认/页面规划.md", str(stage1_clean_transcript_path(root).relative_to(root))])
     return {
         "content_source": str(content_path(root).relative_to(root)),
         "content_source_sha256": digest,
         "slides_count": len(content["slides"]),
-        "updated": [
-            str(stage1_slides_path(root).relative_to(root)),
-            str(slide_prompt_briefs_path(root).relative_to(root)),
-            "阶段1_规划确认/页面规划.md",
-            str(stage1_clean_transcript_path(root).relative_to(root)),
-        ],
+        "updated": updated,
     }
 
 
@@ -212,17 +248,24 @@ def validate_stage1_project(run_dir: str | Path) -> dict[str, Any]:
         )
         _validate_stage1_derivative_source(content, plan, prompt_briefs)
         require_matching_visible_text(content, prompt_briefs)
-        clean_transcript_path = _validate_clean_transcript_doc(root, content)
+        merged = uses_merged_layout(root)
+        if merged:
+            clean_transcript_path = _validate_content_plan_doc(root, content)
+        else:
+            clean_transcript_path = _validate_clean_transcript_doc(root, content)
         ppt_consistency_path = validate_ppt_consistency_doc(root, content)
         style_prompt_plan_path = _validate_style_prompt_plan_doc(root)
         load_image_style(root)
-        if style_prompt_plan_path.name == "图片风格.md":
+        if style_prompt_plan_path.name in {"图片风格.md", "风格规范.md"}:
             rules = style_rules(root)
             for slide in content["slides"]:
                 if not rules["pages"].get(str(slide["slide_index"])):
+                    if merged:
+                        raise ValidationError(f"content.json 第{slide['slide_index']}页缺少配图说明 image_note")
                     raise ValidationError(f"图片风格.md 缺少第{slide['slide_index']}页图片规划")
                 image_style_snapshot(root, slide["slide_index"], slide.get("page_type", "content"))
         _validate_source_basis_material_ids(root, content)
+        require_source_coverage(root, content)
         design_contract = validate_design_contract(load_design_contract(root))
         _reject_placeholder_values(design_contract, "design_contract")
     except Exception as exc:
@@ -238,14 +281,28 @@ def validate_stage1_project(run_dir: str | Path) -> dict[str, Any]:
     state["current_stage"] = "stage1"
     state["status"] = "waiting_user_confirmation"
     state["required_actor"] = "user"
-    state["user_artifacts"]["stage1_page_plan"] = "阶段1_规划确认/页面规划.md"
-    state["user_artifacts"]["stage1_clean_transcript"] = str(clean_transcript_path.relative_to(root))
-    state["user_artifacts"]["stage1_ppt_consistency"] = str(ppt_consistency_path.relative_to(root))
-    state["user_artifacts"]["stage1_style_prompt_plan"] = str(style_prompt_plan_path.relative_to(root))
-    state["user_artifacts"]["stage1_image_style"] = STYLE_RELPATH
-    state.setdefault("expected_user_paths", {})["stage1_ppt_consistency"] = CONSISTENCY_RELPATH
+    label = stage1_confirmation_label(root)
+    artifacts = state["user_artifacts"]
+    expected = state.setdefault("expected_user_paths", {})
+    if merged:
+        for key in ("stage1_page_plan", "stage1_clean_transcript", "stage1_content_plan"):
+            artifacts[key] = CONTENT_PLAN_RELPATH
+            expected[key] = CONTENT_PLAN_RELPATH
+        for key in ("stage1_ppt_consistency", "stage1_style_prompt_plan", "stage1_image_style", "stage1_style_spec"):
+            artifacts[key] = STYLE_SPEC_RELPATH
+            expected[key] = STYLE_SPEC_RELPATH
+    else:
+        artifacts["stage1_page_plan"] = "阶段1_规划确认/页面规划.md"
+        artifacts["stage1_clean_transcript"] = str(clean_transcript_path.relative_to(root))
+        artifacts["stage1_ppt_consistency"] = str(ppt_consistency_path.relative_to(root))
+        artifacts["stage1_style_prompt_plan"] = str(style_prompt_plan_path.relative_to(root))
+        artifacts["stage1_image_style"] = STYLE_RELPATH
+        expected["stage1_ppt_consistency"] = CONSISTENCY_RELPATH
     state["quality"]["stage1"] = "pending_user_review"
-    state["next_required_action"] = "等待用户确认阶段1四份规划材料"
+    pending = pending_image_ids(content)
+    state["next_required_action"] = f"等待用户确认{label}" + (
+        f"（另请用户确认待定原图：{'、'.join(pending)}）" if pending else ""
+    )
     write_state(root, state)
     report = {
         "schema_version": "2.0",
@@ -258,7 +315,9 @@ def validate_stage1_project(run_dir: str | Path) -> dict[str, Any]:
         "prompt_briefs_asset": str(slide_prompt_briefs_path(root).relative_to(root)),
         "design_contract_asset": str(design_contract_path(root).relative_to(root)),
         "route_family": design_contract["route_family"],
-        "next_required_action": "等待用户确认阶段1四份规划材料",
+        "user_documents": [str(clean_transcript_path.relative_to(root)), str(style_prompt_plan_path.relative_to(root))] if merged else None,
+        "pending_source_images": pending,
+        "next_required_action": state["next_required_action"],
     }
     write_json(report_path, report)
     append_event(root, "stage1_validated", "runtime", slides_count=len(plan["slides"]))
@@ -328,7 +387,227 @@ def _render_stage1_text_docs(root: Path, plan: dict[str, Any], content: dict[str
     stage1_clean_transcript_path(root).write_text("\n".join(transcript_lines), encoding="utf-8")
 
 
-def _render_source_basis(slide: dict[str, Any]) -> str:
+CONTENT_PLAN_HEADER = "本文件由 `_state/阶段1/content.json` 自动生成；要改文字，改 content.json 后重新同步，不要直接改这里。"
+GLOBAL_KEEP_RULE = (
+    "全套通用：每页只出现下面列出的文字，不增不减；数字、人名、地名、引文、题目和答案原样保留；"
+    "未列出的事实不编造。下面各页只写本页的例外。"
+)
+
+
+def render_content_plan(root: Path, content: dict[str, Any]) -> Path:
+    """Render 内容规划.md: one section per page, then deletions, images and manual follow-ups."""
+    materials = _material_labels(root)
+    inventory = load_inventory(root) or {}
+    items_by_id = {item["item_id"]: item for item in inventory.get("items", [])}
+    images_by_id = {image["image_id"]: image for image in inventory.get("images", [])}
+    image_classes = {
+        record["image_id"]: record
+        for record in content.get("source_images", [])
+        if isinstance(record, dict) and isinstance(record.get("image_id"), str)
+    }
+    dispositions = [r for r in content.get("source_disposition", []) if isinstance(r, dict) and r.get("item_id")]
+    from_source: dict[int, list[dict[str, Any]]] = {}
+    for record in dispositions:
+        if record.get("destination") in {"keep", "merge"} and isinstance(record.get("target_slide"), int):
+            from_source.setdefault(record["target_slide"], []).append(items_by_id.get(record["item_id"], {}))
+
+    lines = ["# 内容规划", "", CONTENT_PLAN_HEADER, "", f"> {GLOBAL_KEEP_RULE}", ""]
+    title = content.get("deck_title")
+    if isinstance(title, str) and title.strip():
+        lines.extend([f"**PPT 主题**：{title.strip()}　｜　**受众**：{content.get('audience', '')}　｜　**共 {len(content['slides'])} 页**", ""])
+    for slide in content["slides"]:
+        index = slide["slide_index"]
+        role = slide.get("page_role") or slide["page_type"]
+        lines.extend([
+            "---",
+            "",
+            f"## 第 {index:02d} 页｜{slide['title']}",
+            "",
+            f"**页面角色**：{role}　｜　**本页目的**：{slide['purpose']}",
+            "",
+            "### 页面可见文字",
+            "",
+            *[f"- {_single_line(text)}" for text in slide["final_visible_text"]],
+            "",
+        ])
+        note = slide.get("image_note")
+        if isinstance(note, str) and note.strip():
+            lines.append(f"**配图**：{note.strip()}")
+        retained = [r for r in slide.get("retained_images", []) if isinstance(r, dict) and r.get("image_id")]
+        if retained:
+            parts = []
+            for record in retained:
+                origin = _image_origin(images_by_id.get(record["image_id"], {})) or "原稿"
+                parts.append(f"{record['image_id']}（{origin}）保留{record.get('keep', '')}")
+            lines.append("**保留原图**：" + "；".join(parts))
+        exceptions = _page_exceptions(slide)
+        if exceptions:
+            lines.append("**本页例外**：" + exceptions)
+        source_line = _source_items_line(from_source.get(index, [])) or _render_source_basis(slide, materials)
+        if source_line:
+            lines.append("**来源**：" + source_line)
+        lines.append("")
+
+    deleted = [r for r in dispositions if r.get("destination") == "delete"]
+    manual = [r for r in dispositions if r.get("destination") == "manual"]
+    if deleted:
+        # One row per reason: long decks would otherwise produce dozens of rows.
+        lines.extend(["---", "", "## 原稿里删掉的内容", "", "| 原稿位置 | 内容 | 删掉的理由 |", "| --- | --- | --- |"])
+        by_reason: dict[str, list[dict[str, Any]]] = {}
+        for record in deleted:
+            by_reason.setdefault(str(record.get("reason", "")).strip(), []).append(items_by_id.get(record["item_id"], {"item_id": record["item_id"]}))
+        for reason, items in by_reason.items():
+            previews = [_preview(item) for item in items[:2]]
+            more = f" 等{len(items)}条" if len(items) > 2 else ""
+            lines.append(f"| {_items_location(items)} | {_cell('／'.join(previews) + more)} | {_cell(reason)} |")
+        lines.append("")
+    if image_classes:
+        lines.extend(["---", "", "## 原图分类", "", "判断标准：删掉这张图，学生还能不能完成这页的学习任务？不能 → A 类。", "",
+                      "| 编号 | 原稿位置 | 分类 | 处理 | 用在哪页 |", "| --- | --- | --- | --- | --- |"])
+        used: dict[str, list[str]] = {}
+        for slide in content["slides"]:
+            for record in slide.get("retained_images", []):
+                if isinstance(record, dict) and record.get("image_id"):
+                    used.setdefault(record["image_id"], []).append(f"第{slide['slide_index']}页")
+        dropped: dict[str, list[str]] = {}
+        for image_id, record in image_classes.items():
+            category = CATEGORY_LABELS.get(record.get("category"), str(record.get("category")))
+            handling = record.get("keep") or record.get("reason") or ""
+            if record.get("category") == "C" and not used.get(image_id):
+                dropped.setdefault(str(handling), []).append(image_id)
+                continue
+            if record.get("category") == "pending":
+                category = "**待你确认**"
+            origin = _image_origin(images_by_id.get(image_id, {})) or "—"
+            lines.append(f"| {image_id} | {origin} | {category} | {_cell(handling)} | {'、'.join(used.get(image_id, [])) or '—'} |")
+        # C-class images are grouped by reason so the table stays short.
+        for reason, ids in dropped.items():
+            pages = sorted({p for i in ids for p in images_by_id.get(i, {}).get("source_slides", [])})
+            origin = f"原课件第{_page_ranges(pages)}页" if pages else "—"
+            lines.append(f"| {'、'.join(ids)} | {origin} | {CATEGORY_LABELS['C']} | {_cell(reason)} | — |")
+        lines.append("")
+    if manual:
+        lines.extend(["---", "", "## 人工待办", "", "图片版放不进去的内容（视频、音频等），需要做完 PPT 后手动补上：", "",
+                      "| 原稿位置 | 内容 | 怎么处理 |", "| --- | --- | --- |"])
+        for record in manual:
+            item = items_by_id.get(record["item_id"], {})
+            lines.append(f"| {item.get('origin', record['item_id'])} | {_cell(_preview(item))} | {_cell(record.get('note', ''))} |")
+        lines.append("")
+    path = content_plan_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    return path
+
+
+def _material_labels(root: Path) -> dict[str, str]:
+    import re
+
+    labels: dict[str, str] = {}
+    for item in load_materials(root).get("materials", []):
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            label = item.get("original_name") or item.get("label") or item["id"]
+            labels[item["id"]] = re.sub(r"^mat_\d+_", "", str(label))
+    return labels
+
+
+def _page_ranges(pages: list[int]) -> str:
+    """[1,2,3,5,8,9] -> 1–3、5、8–9"""
+    parts: list[str] = []
+    values = sorted(set(p for p in pages if isinstance(p, int)))
+    start = prev = None
+    for page in values + [None]:
+        if start is None:
+            start = prev = page
+            continue
+        if page is not None and page == prev + 1:
+            prev = page
+            continue
+        parts.append(f"{start}" if start == prev else f"{start}–{prev}" if prev - start > 1 else f"{start}、{prev}")
+        start = prev = page
+    return "、".join(parts)
+
+
+def _image_origin(image: dict[str, Any]) -> str:
+    pages = image.get("source_slides") or []
+    origins = image.get("origins") or []
+    if pages and all(str(o).startswith("原课件") for o in origins):
+        return f"原课件第{_page_ranges(pages)}页"
+    return "、".join(origins[:2]) + ("等" if len(origins) > 2 else "")
+
+
+def _items_location(items: list[dict[str, Any]]) -> str:
+    pages = [item.get("source_slide") for item in items if isinstance(item.get("source_slide"), int)]
+    origins = {str(item.get("origin", "")) for item in items}
+    if pages and all(o.startswith("原课件") for o in origins):
+        return f"原课件第{_page_ranges(pages)}页"
+    return "、".join(sorted(o for o in origins if o)[:3]) or "原稿"
+
+
+def _source_items_line(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return ""
+    location = _items_location(items)
+    kinds = {item.get("kind") for item in items}
+    extras = [KIND_LABELS[k] for k in ("click_text", "table", "notes") if k in kinds]
+    return location + (f"（含{'、'.join(extras)}）" if extras else "")
+
+
+def _page_exceptions(slide: dict[str, Any]) -> str:
+    sections: list[str] = []
+    facts = slide.get("facts_to_preserve")
+    if isinstance(facts, list):
+        clean = [str(x).strip() for x in facts if str(x).strip()]
+        if clean:
+            sections.append("必须保留的事实：" + "、".join(clean))
+    contract = slide.get("text_contract")
+    if isinstance(contract, dict):
+        polish = contract.get("can_soft_polish")
+        if isinstance(polish, list) and any(str(x).strip() for x in polish):
+            sections.append("可以润色：" + "、".join(str(x).strip() for x in polish if str(x).strip()))
+    level = slide.get("content_mutation_level")
+    if isinstance(level, str) and level.strip() and level.strip() not in {"soft_polish", "preserve"}:
+        sections.append(f"改写程度：{level.strip()}")
+    return "；".join(sections)
+
+
+def _preview(item: dict[str, Any]) -> str:
+    text = item.get("text")
+    if isinstance(text, str) and text.strip():
+        compact = " ".join(text.split())
+        return compact if len(compact) <= 60 else compact[:60] + "…"
+    kind = KIND_LABELS.get(item.get("kind", ""), item.get("kind", ""))
+    media = item.get("media")
+    return f"{kind}{('：' + Path(media).name) if isinstance(media, str) and media else ''}"
+
+
+def _single_line(value: Any) -> str:
+    return str(value).replace("\n", " / ")
+
+
+def _cell(value: Any) -> str:
+    return _markdown_table_cell(str(value))
+
+
+def _validate_content_plan_doc(root: Path, content: dict[str, Any]) -> Path:
+    path = content_plan_path(root)
+    if not path.exists():
+        raise ValidationError(f"缺少 {CONTENT_PLAN_RELPATH}；请执行 sync-stage1-derivatives")
+    text = path.read_text(encoding="utf-8")
+    if "待主控大模型" in text or CONTENT_PLAN_HEADER not in text:
+        raise ValidationError("内容规划.md 还不是由 content.json 同步生成的版本；请执行 sync-stage1-derivatives")
+    compact_text = "".join(text.split())
+    for slide in content.get("slides", []):
+        index = slide.get("slide_index")
+        if f"第{index:02d}页" not in compact_text:
+            raise ValidationError(f"内容规划.md 缺少第{index}页，请执行 sync-stage1-derivatives")
+        for item in slide.get("final_visible_text", []):
+            visible = "".join(_single_line(item).split())
+            if visible and visible not in compact_text:
+                raise ValidationError(f"内容规划.md 第{index}页文字与 content.json 不一致，请执行 sync-stage1-derivatives")
+    return path
+
+
+def _render_source_basis(slide: dict[str, Any], materials: dict[str, str] | None = None) -> str:
     basis_items = slide.get("source_basis")
     if not isinstance(basis_items, list):
         return ""
@@ -337,6 +616,8 @@ def _render_source_basis(slide: dict[str, Any]) -> str:
         if not isinstance(item, dict):
             continue
         material = item.get("material_id") or item.get("material") or item.get("source") or item.get("title")
+        if materials and isinstance(material, str) and material in materials:
+            material = materials[material]
         pieces = [str(material).strip()] if isinstance(material, str) and material.strip() else []
         locator = item.get("locator") or item.get("quote_locator")
         if isinstance(locator, str) and locator.strip():
@@ -454,13 +735,18 @@ def _validate_clean_transcript_doc(root: Path, content: dict[str, Any]) -> Path:
 def _validate_style_prompt_plan_doc(root: Path) -> Path:
     path = stage1_style_prompt_plan_path(root)
     if not path.exists():
-        raise ValidationError("stage1 style and prompt plan is missing: 阶段1_规划确认/图片风格.md")
+        raise ValidationError(f"stage1 style and prompt plan is missing: {path.relative_to(root)}")
     text = path.read_text(encoding="utf-8").strip()
     if not text:
         raise ValidationError("stage1 style and prompt plan is empty")
     if "待主控大模型" in text:
         raise ValidationError("stage1 style and prompt plan still contains controller placeholders")
-    required_sections = ("风格",) if path.name != "图片风格.md" else ("当前生效风格", "不同页面的应用", "逐页图片规划")
+    if path.name == "风格规范.md":
+        required_sections = ("当前生效风格", "不同页面的应用")
+    elif path.name == "图片风格.md":
+        required_sections = ("当前生效风格", "不同页面的应用", "逐页图片规划")
+    else:
+        required_sections = ("风格",)
     missing = [section for section in required_sections if section not in text]
     if missing:
         raise ValidationError("stage1 style and prompt plan missing required coverage: " + ", ".join(missing))
@@ -493,9 +779,13 @@ def _draft_content(slide_count: int) -> dict[str, Any]:
                 "facts_to_preserve": [],
                 "content_blocks": [],
                 "slide_text_required": True,
+                "image_note": "",
+                "retained_images": [],
             }
             for index in range(1, slide_count + 1)
         ],
+        "source_disposition": [],
+        "source_images": [],
     }
 
 

@@ -42,11 +42,30 @@ def _page_number(policy: dict, visible: list[str], plan: dict, slide_index: int)
     return instruction
 
 
-def render_image_prompt(visible: list[str], plan: dict, page_number_policy: dict, slide_index: int, *, cover: bool = False) -> str:
+def render_text_section(visible: list[str]) -> list[str]:
+    """Countable page text: total first, then each segment numbered in 「」.
+
+    Weak models drop or merge segments when text is one long block; a stated
+    total plus numbered, bracketed segments makes omissions easy to avoid and
+    easy to check afterwards.
+    """
+    rows = [f'画面一共{len(visible)}段文字，逐字照写，一段都不能少；「」只用来标出每段的范围，不画进画面：']
+    rows.extend(f'第{index}段「{text}」' for index, text in enumerate(visible, start=1))
+    return rows
+
+
+def render_reference_line(references: list[dict] | None) -> str:
+    if not references:
+        return ''
+    uses = [f'第{index}张{ref["use"].rstrip("。；; ")}' for index, ref in enumerate(references, start=1)]
+    return f'本次随请求附带{len(references)}张参考图：' + '；'.join(uses)
+
+
+def render_image_prompt(visible: list[str], plan: dict, page_number_policy: dict, slide_index: int, *, cover: bool = False, references: list[dict] | None = None) -> str:
     if not isinstance(visible, list) or not visible or not all(isinstance(x, str) and x.strip() for x in visible):
         raise ValidationError('正式生图必须有完整的批准页面文字')
     validate_image_prompt_plan(plan, visible)
-    rows = ['生成一张横版中文PPT课件' + ('封面。' if cover else '页。'), '', '【画面文字】', '\n\n'.join(visible)]
+    rows = ['生成一张横版中文PPT课件' + ('封面。' if cover else '页。'), '', '【画面文字】', *render_text_section(visible)]
     role_names = {'title': '标题', 'subtitle': '副标题', 'module_index': '章节编号', 'module_title': '章节标题', 'module_subtitle': '章节说明', 'page_number': '页码文字'}
     role_instructions = []
     for index, text in enumerate(visible):
@@ -64,6 +83,9 @@ def render_image_prompt(visible: list[str], plan: dict, page_number_policy: dict
         return result
 
     page_design = []
+    reference_line = render_reference_line(references)
+    if reference_line:
+        page_design.append(reference_line)
     if role_instructions:
         page_design.append('，'.join(role_instructions) + '，这些用途名称不出现在画面中')
     page_design.extend(resolved(unique(plan['layout'])))
@@ -75,7 +97,8 @@ def render_image_prompt(visible: list[str], plan: dict, page_number_policy: dict
     rows += ['', '【视觉风格】', '；'.join(x.rstrip('。；; ') for x in visual_style) + '。']
 
     constraints = resolved(unique(plan['constraints']))
-    constraints.append('仅显示给定文字' + ('和已说明的页码，不添加其他文字' if page_number_policy.get('enabled') is True or page_number_policy.get('visible') is True else '，不添加其他文字'))
+    page_number_on = page_number_policy.get('enabled') is True or page_number_policy.get('visible') is True
+    constraints.append(f'画面只出现上面{len(visible)}段文字' + ('和已说明的页码' if page_number_on else ''))
     rows += ['', '【关键约束】', '；'.join(x.rstrip('。；; ') for x in constraints) + '。']
     return '\n'.join(rows)
 

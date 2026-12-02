@@ -43,6 +43,7 @@ from .planning_assets import (
 )
 from .prompt_compiler import file_hash
 from .image_prompt_plan import compile_current_prompt
+from .reference_images import attach_reference_images, page_reference_images
 from .layout_safety_contract import (
     layout_safety_contract_hash,
     layout_safety_contract_path,
@@ -119,10 +120,10 @@ def dispatch_image_generation_packets(
     }
     if design_contract is not None:
         asset_hashes["design_contract"] = file_hash(design_contract_path(root))
-    layout_safety = require_layout_safety_ready(root)
-    asset_hashes["layout_safety_contract"] = layout_safety_contract_hash(root)
-
     slides = [slide for slide in plan["slides"] if not _has_current_formal_result(root, slide["slide_index"])]
+    if slides:
+        require_layout_safety_ready(root, [slide["slide_index"] for slide in slides])
+    asset_hashes["layout_safety_contract"] = layout_safety_contract_hash(root)
     if not slides:
         state["status"] = "stage2_results_complete"
         state["required_actor"] = "main_controller"
@@ -138,7 +139,8 @@ def dispatch_image_generation_packets(
         slide_index = slide["slide_index"]
         if content is None or briefs is None or deck_style is None or layout_intent is None:
             raise ValidationError("stage2 prompt assets are required")
-        prompt = compile_current_prompt(root, slide_index)
+        references = page_reference_images(root, slide_index)
+        prompt = compile_current_prompt(root, slide_index, references=references)
         execution_group = _execution_group(normalized_stage, total_packets, packet_index, route=generation_route)
         if batch_group is None:
             batch_group = execution_group
@@ -163,6 +165,7 @@ def dispatch_image_generation_packets(
             "expected_output_relpath": _expected_output_relpath(normalized_stage, slide_index),
         }
         packet.update(_route_input(generation_route, stage=normalized_stage))
+        attach_reference_images(packet, references)
         if normalized_stage == "stage2":
             packet["attempt_id"] = f"slide-{slide_index:03d}-attempt-001"
             packet["version"] = 1

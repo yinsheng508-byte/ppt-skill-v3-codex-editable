@@ -1,5 +1,9 @@
 # PPT路线分流规范
 
+> 什么时候读：阶段1判断这套 PPT 属于哪类路线（教学、汇报、答辩、仿做升级等）时。
+
+本文目录：目标 · 两层判断 · 常见路线 · 主控判断 · 禁止事项
+
 ## 目标
 
 主控大模型根据用户目标、受众、资料类型和交付方式判断 PPT 路线，再决定内容改写边界、页面角色、内页复杂度、信息密度和视觉气质。
@@ -27,6 +31,19 @@ communication_path：传播路径
 - `original_slide_upgrade_path`：原稿升级路径，适合仿做升级。
 
 ## 常见路线
+
+下面各路线的中文名与 `design_contract.json` 里 `route_family` 的对应：
+
+| 中文路线 | `route_family` | 常配 `communication_path` |
+|---|---|---|
+| 专业型、方案汇报型 | `professional_report` | `report_decision_path` |
+| 课件型 | `teaching` | `learning_path` |
+| 护理宣教型 | `nursing_care` | `care_action_path` |
+| 学术答辩型 | `academic_defense` | `argument_path` |
+| 创赛路演型 | `competition_pitch` | `pitch_thesis_path` |
+| 演讲型 | `speech_launch` | `pitch_thesis_path` 或 `report_decision_path` |
+| 资料改造型 | `source_redesign` | 按内容选 |
+| 仿做升级型 | `visual_remake` | `original_slide_upgrade_path` |
 
 ### 专业型
 
@@ -69,12 +86,7 @@ communication_path：传播路径
 
 ### K12 课件识别补充
 
-K12 不是单独的 `route_family`，而是阶段1资产里的 `education_context`。`route_family=teaching` 只说明内容走学习路径，不代表一定是小学、初中或高中课件。
-
-- 用户明确说 K12、小学、初中、高中、年级、教材版本、课标、教案设计等，按 K12 候选处理。
-- 用户只说“课件”时，只能作为弱信号；还需要结合学段、年级、教材、学科、课题等信息，才能写 `education_context.is_k12=true`。
-- 企业培训、成人课程、产品培训、医学培训、护理培训等可以是课件型，但不默认生成 K12 教案。
-- K12 项目应同步记录能确认的学段、年级、学科、课题和教材材料线索。教材版本、单元、课时和材料 ID 无法确认时不要硬写，阶段3教案设计按已知信息保守生成。
+K12 不是单独的 `route_family`，而是阶段1资产里的 `education_context`；`route_family=teaching` 不代表一定是中小学课件。判断条件见 [K12教案设计规范.md](K12教案设计规范.md#触发与跳过)，能确认的学段、年级、学科、课题在阶段1写入 `education_context`。
 
 ### 学术答辩型
 

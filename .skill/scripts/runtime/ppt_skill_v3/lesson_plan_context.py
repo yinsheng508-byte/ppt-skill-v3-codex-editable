@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .stage1_docs import CONTENT_PLAN_RELPATH
 from .json_io import read_json, write_json
 from .materials import load_materials
 from .paths import state_dir
@@ -263,9 +264,12 @@ def _missing_referenced_textbook_materials(
 
 
 def _stage1_sources(root: Path) -> list[dict[str, Any]]:
+    if (root / CONTENT_PLAN_RELPATH).exists():
+        documents = [root / CONTENT_PLAN_RELPATH]
+    else:
+        documents = [root / "阶段1_规划确认" / "页面规划.md", root / "阶段1_规划确认" / "每页干净逐字稿.md"]
     paths = [
-        root / "阶段1_规划确认" / "页面规划.md",
-        root / "阶段1_规划确认" / "每页干净逐字稿.md",
+        *documents,
         root / "_state" / "阶段1" / "content.json",
         root / "_state" / "阶段1" / "design_contract.json",
     ]

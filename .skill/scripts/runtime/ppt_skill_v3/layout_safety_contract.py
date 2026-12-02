@@ -7,7 +7,7 @@ from typing import Any
 from .box_utils import require_string, validate_relative_box, validate_slide_indices
 from .events import append_event
 from .file_hashing import file_sha256
-from .json_io import read_json
+from .json_io import read_json, write_json
 from .stage1_plan import load_stage1_slides
 from .stage_docs import sync_stage_docs
 from .state import read_state, write_state
@@ -40,14 +40,28 @@ def record_layout_safety_contract(run_dir: str | Path, contract_file: str | Path
         raise FileNotFoundError(f"layout safety contract not found: {source}")
     contract = validate_layout_safety_contract(read_json(source))
     stage1 = validate_stage1_plan(load_stage1_slides(root))
-    require_matching_slide_indices(("stage1_plan", stage1), ("layout_safety_contract", contract))
+    known = {slide["slide_index"] for slide in stage1["slides"]}
+    incoming = {slide["slide_index"] for slide in contract["slides"]}
+    unknown = sorted(incoming - known)
+    if unknown:
+        raise ValidationError("layout_safety_contract contains slide(s) not in stage1 plan: " + ", ".join(map(str, unknown)))
+    target = layout_safety_contract_path(root)
+    if target.exists():
+        # Batches (cover → trial → remaining) merge into one contract by slide.
+        existing = read_json(target)
+        by_index = {slide["slide_index"]: slide for slide in existing.get("slides", []) if isinstance(slide, dict)}
+        by_index.update({slide["slide_index"]: slide for slide in contract["slides"]})
+        contract = {**existing, **{k: v for k, v in contract.items() if k != "slides"}, "slides": [by_index[i] for i in sorted(by_index)]}
+        contract = validate_layout_safety_contract(contract)
+    covered = {slide["slide_index"] for slide in contract["slides"]}
     if any(slide.get("density_decision") == "too_dense_split_required" for slide in contract["slides"]):
         state["quality"]["stage1_layout_safety"] = "split_required"
-    else:
+    elif covered >= known:
         state["quality"]["stage1_layout_safety"] = "ready"
-    target = layout_safety_contract_path(root)
+    else:
+        state["quality"]["stage1_layout_safety"] = "partial_ready"
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, target)
+    write_json(target, contract)
     state["runtime_artifacts"]["layout_safety_contract"] = "_state/阶段1/layout_safety_contract.json"
     state["next_required_action"] = "主控大模型基于 layout_safety_contract 生成阶段2试样或正式图片"
     write_state(root, state)

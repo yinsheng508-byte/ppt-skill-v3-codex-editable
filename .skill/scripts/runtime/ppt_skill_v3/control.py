@@ -9,6 +9,7 @@ from .animation.task import task_summaries
 from .deliverable_naming import existing_stage3_lesson_plan_output_rel, existing_stage3_output_rel
 from .doctor import check_project
 from .image_style import result_is_current, style_document_path
+from .ppt_consistency import consistency_document_path
 from .events import read_events
 from .json_io import read_json, write_json
 from .paths import control_dir, existing_decision_path, iter_decision_paths
@@ -20,7 +21,6 @@ from .validation import (
     validate_project_state_relations,
     validate_speaker_script_manifest,
 )
-from .ppt_consistency import CONSISTENCY_RELPATH
 
 
 def build_next_action(run_dir: str | Path, *, persist: bool = False) -> dict[str, Any]:
@@ -81,6 +81,7 @@ def build_resume_brief(run_dir: str | Path, *, persist: bool = False) -> dict[st
             ),
         },
         "image_style_status": _image_style_status(root, state),
+        "stage2_page_status": _stage2_page_status(root),
         "canva_auxiliary_tasks": _canva_auxiliary_tasks(root),
         "animation_tasks": task_summaries(root),
         "doctor": {
@@ -132,7 +133,7 @@ def render_resume_brief_markdown(brief: dict[str, Any]) -> str:
                 "",
                 "## 图片风格与生图",
                 "",
-                f"- PPT一致性文档：{image_style.get('ppt_consistency_document')}",
+                f"- 版式规则文档：{image_style.get('ppt_consistency_document')}",
                 f"- 风格文档：{image_style.get('style_document')}",
                 f"- 受影响页：{', '.join(str(item) for item in image_style.get('affected_slides', [])) or '暂无'}",
                 f"- 人工接纳旧图：{image_style.get('accepted_results_count', 0)}",
@@ -140,6 +141,12 @@ def render_resume_brief_markdown(brief: dict[str, Any]) -> str:
                 f"- 提示词文档：{image_style.get('prompt_document')}",
             ]
         )
+    page_status = brief.get("stage2_page_status")
+    if page_status:
+        counts = page_status.get("counts", {})
+        lines.extend(["", "## 阶段2页面状态", "", "- " + "，".join(f"{k} {v} 页" for k, v in counts.items()), f"- 总表：{page_status.get('summary')}"])
+        for item in page_status.get("check_failed", [])[:8]:
+            lines.append(f"- 核对未过：{item}")
     lines.extend(
         [
             "",
@@ -421,9 +428,18 @@ def _current_stage_runtime_artifacts(stage: Any, runtime_artifacts: dict[str, An
     }
 
 
+def _stage2_page_status(root: Path) -> dict[str, Any] | None:
+    from .page_status import page_status_summary
+
+    try:
+        return page_status_summary(root)
+    except (OSError, ValueError):
+        return None
+
+
 def _image_style_status(root: Path, state: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {
-        "ppt_consistency_document": CONSISTENCY_RELPATH if (root / CONSISTENCY_RELPATH).exists() else None,
+        "ppt_consistency_document": _relative(root, consistency_document_path(root)) if consistency_document_path(root).exists() else None,
         "style_document": _relative(root, style_document_path(root)) if style_document_path(root).exists() else None,
         "prompt_document": "阶段2_图片版PPT/图片生成提示词.md" if (root / "阶段2_图片版PPT/图片生成提示词.md").exists() else None,
         "accepted_results_count": len(state.get("image_style_acceptances", {}) if isinstance(state.get("image_style_acceptances"), dict) else {}),

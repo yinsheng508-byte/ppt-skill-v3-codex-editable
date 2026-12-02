@@ -16,6 +16,16 @@ CANVA_TASKS_REL = Path("_state") / "工具任务" / "canva"
 STAGE1_CONTENT_REL = Path("_state") / "阶段1" / "content.json"
 STAGE1_TRANSCRIPT_REL = Path("阶段1_规划确认") / "每页干净逐字稿.md"
 STAGE1_PLAN_REL = Path("阶段1_规划确认") / "页面规划.md"
+STAGE1_CONTENT_PLAN_REL = Path("阶段1_规划确认") / "内容规划.md"
+
+
+def _stage1_doc(root: Path, legacy: Path) -> Path:
+    """New projects keep page text in 内容规划.md; old ones in the legacy pair."""
+    from .stage1_docs import stage1_reading_document
+
+    if stage1_reading_document(root).name == STAGE1_CONTENT_PLAN_REL.name:
+        return STAGE1_CONTENT_PLAN_REL
+    return legacy
 STAGE2_PDF_REL = Path(LEGACY_STAGE2_IMAGE_PDF_REL)
 STAGE2_IMAGES_REL = Path("阶段2_图片版PPT") / "img"
 CANVA_PROVIDER = "canva_international"
@@ -142,8 +152,8 @@ def create_canva_task_brief(
 
     references = {
         "stage1_content": _posix(STAGE1_CONTENT_REL),
-        "stage1_clean_transcript": _posix(STAGE1_TRANSCRIPT_REL),
-        "stage1_page_plan": _posix(STAGE1_PLAN_REL),
+        "stage1_clean_transcript": _posix(_stage1_doc(root, STAGE1_TRANSCRIPT_REL)),
+        "stage1_page_plan": _posix(_stage1_doc(root, STAGE1_PLAN_REL)),
         "stage2_image_deck_pdf": stage2_pdf_rel or _posix(STAGE2_PDF_REL),
         "stage2_images_dir": _posix(STAGE2_IMAGES_REL),
     }

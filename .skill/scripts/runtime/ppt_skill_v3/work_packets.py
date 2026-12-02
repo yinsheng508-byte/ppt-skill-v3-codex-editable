@@ -44,7 +44,7 @@ def create_work_packet(
     drift = run_drift_check(root, action=action, persist=False)
     if not drift["ok"]:
         raise ValidationError(f"drift-check failed before creating work packet: {'; '.join(drift['issues'])}")
-    artifacts = _input_artifacts_for_stage(stage, input_artifacts or [])
+    artifacts = _input_artifacts_for_stage(stage, input_artifacts or [], run_dir)
     packet = {
         "schema_version": "1.0",
         "packet_id": _next_packet_id(root, stage, action),
@@ -234,12 +234,16 @@ def _default_stop_conditions(requires_user_confirmation: bool) -> list[str]:
     return conditions
 
 
-def _input_artifacts_for_stage(stage: str, artifacts: list[str]) -> list[str]:
+def _input_artifacts_for_stage(stage: str, artifacts: list[str], run_dir: str | Path = ".") -> list[str]:
     values = list(dict.fromkeys(artifacts))
     if stage == "stage2":
+        style_docs = (
+            ("阶段1_规划确认/风格规范.md",)
+            if (Path(run_dir) / "阶段1_规划确认/风格规范.md").exists()
+            else ("阶段1_规划确认/PPT一致性.md", "阶段1_规划确认/图片风格.md")
+        )
         for item in (
-            "阶段1_规划确认/PPT一致性.md",
-            "阶段1_规划确认/图片风格.md",
+            *style_docs,
             "_state/阶段1/content.json",
             "_state/阶段1/slide_prompt_briefs.json",
             "_state/阶段1/design_contract.json",

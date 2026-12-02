@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .stage1_docs import STYLE_SPEC_RELPATH, style_spec_template_path, uses_merged_layout
 from .validation import ValidationError
 
 STYLE_RELPATH = '阶段1_规划确认/图片风格.md'
@@ -16,12 +17,28 @@ LEGACY_STYLE_RELPATH = '阶段1_规划确认/风格与提示词方案.md'
 
 def style_document_path(run_dir: str | Path) -> Path:
     root = Path(run_dir)
+    if uses_merged_layout(root):
+        return root / STYLE_SPEC_RELPATH
     return root / (STYLE_RELPATH if (root / STYLE_RELPATH).exists() else LEGACY_STYLE_RELPATH)
+
+
+def style_relpath(run_dir: str | Path) -> str:
+    return STYLE_SPEC_RELPATH if uses_merged_layout(run_dir) else STYLE_RELPATH
+
+
+def _is_structured_style_doc(path: Path) -> bool:
+    return path.name in {'图片风格.md', '风格规范.md'}
 
 
 def ensure_image_style_doc(run_dir: str | Path) -> Path:
     """Explicit stage1 draft operation. Never call this from a read/validator."""
     root = Path(run_dir)
+    if uses_merged_layout(root):
+        path = root / STYLE_SPEC_RELPATH
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(style_spec_template_path().read_text(encoding='utf-8'), encoding='utf-8')
+        return path
     path = root / STYLE_RELPATH
     if not path.exists() and (root / LEGACY_STYLE_RELPATH).exists():
         return root / LEGACY_STYLE_RELPATH
@@ -35,7 +52,7 @@ def ensure_image_style_doc(run_dir: str | Path) -> Path:
 def load_image_style(run_dir: str | Path) -> tuple[str, str]:
     path = style_document_path(run_dir)
     if not path.exists():
-        raise ValidationError('缺少图片风格.md；请主控在阶段1形成实际图片风格方案')
+        raise ValidationError(f'缺少{path.name}；请主控在阶段1形成实际图片风格方案')
     text = path.read_text(encoding='utf-8').strip()
     if not text or any(x in text for x in ('待主控大模型', '用户尚未提供额外图片风格', 'TODO', 'TBD')):
         raise ValidationError('图片风格方案为空或仍为占位内容')
@@ -87,11 +104,12 @@ def _clean(value: str) -> str:
 def style_rules(run_dir: str | Path) -> dict[str, Any]:
     text, _ = load_image_style(run_dir)
     sections = _sections(text, 2)
-    if style_document_path(run_dir).name != '图片风格.md':
+    doc_path = style_document_path(run_dir)
+    if not _is_structured_style_doc(doc_path):
         return {'common': text, 'forbidden': '', 'types': {}, 'pages': {}}
     common = sections.get('当前生效风格', '')
     if not common:
-        raise ValidationError('图片风格.md 缺少当前生效风格')
+        raise ValidationError(f'{doc_path.name} 缺少当前生效风格')
     types_text = sections.get('不同页面的应用', '')
     types = _sections(types_text, 3)
     type_rules = {PAGE_TYPES.get(k, k): _clean(v) for k, v in types.items()}
@@ -109,7 +127,25 @@ def style_rules(run_dir: str | Path) -> dict[str, Any]:
             match = re.fullmatch(r'(?:第\s*)?0*(\d+)\s*(?:页)?', cells[0])
             if match:
                 pages[str(int(match.group(1)))] = '；'.join(cells[2:])
+    if doc_path.name == '风格规范.md':
+        # Merged layout: the per-page image note lives in content.json and
+        # is shown to the user in 内容规划.md, not repeated in the style spec.
+        pages = _content_image_notes(Path(run_dir))
     return {'common': _clean(common), 'forbidden': _clean(sections.get('禁用项', '')), 'types': type_rules, 'pages': pages}
+
+
+def _content_image_notes(root: Path) -> dict[str, str]:
+    from .json_io import read_json
+    path = root / '_state/阶段1/content.json'
+    if not path.exists():
+        return {}
+    notes: dict[str, str] = {}
+    for slide in read_json(path).get('slides', []):
+        if isinstance(slide, dict) and isinstance(slide.get('slide_index'), int):
+            note = slide.get('image_note')
+            if isinstance(note, str) and note.strip():
+                notes[str(slide['slide_index'])] = note.strip()
+    return notes
 
 
 def image_style_snapshot(run_dir: str | Path, slide_index: int, page_type: str | None = None, *, normalize_roles: bool = False) -> dict[str, Any]:
